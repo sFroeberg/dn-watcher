@@ -40,4 +40,16 @@ jobs:
           git config user.name "dn-watcher"
           git config user.email "bot@users.noreply.github.com"
           git add state.json
-          git diff --cached --quiet || (git commit -m "update state" && git pull -q --rebase && git push)
+          if git diff --cached --quiet; then exit 0; fi
+          # Skip the commit when only the lastRun timestamp changed (avoids needless commits and push conflicts)
+          if diff <(git show HEAD:state.json | jq 'del(.lastRun)') <(jq 'del(.lastRun)' state.json) >/dev/null; then
+            echo "only lastRun changed - not committing"; exit 0
+          fi
+          git commit -m "update state"
+          # On conflict prefer our (newest) state.json; retry in case of a concurrent push
+          for i in 1 2 3; do
+            git pull -q --rebase -X theirs && git push && exit 0
+            git rebase --abort 2>/dev/null || true
+            sleep 5
+          done
+          exit 1
